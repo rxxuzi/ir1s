@@ -1,0 +1,22 @@
+# ir1s のプロバイダ設定。秘密 (API キー) はここに書かない。`ir1s key set <name>` でしまう。
+
+# 手元か LAN 内の推論サーバー (Ollama、llama.cpp、LM Studio、vLLM など、OpenAI 互換のもの)。
+# 原文が外に出ない。http は 127.0.0.1 / 192.168.x.x / 10.x.x.x / 100.64.x.x (Tailscale) などにだけ使える。
+local:
+  base_url: http://127.0.0.1:11434/v1 # Ollama の既定。llama.cpp なら http://127.0.0.1:8080/v1
+  model: "" # 例: Ollama で pull したモデルの名前
+  concurrency: 1 # GPU 1 枚なら 1〜2
+  timeout: 600
+  temperature: 0.3
+
+# OpenRouter。モデルごとの単価を prices に書く (USD / 100 万トークン、[入力, 出力])。
+# 単価は見積もりに使い、max_price としても送るので、これより高いプロバイダには流れない。
+openrouter:
+  model: "" # 例: vendor/model-name
+  prices: {}
+  #   vendor/model-name: [0.20, 0.60]
+  data_collection: deny # 入力を保存・学習に使うプロバイダを除く
+  zdr: true # Zero Data Retention のプロバイダだけに流す
+  concurrency: 4
+  timeout: 300
+  temperature: 0.3

@@ -1,0 +1,34 @@
+# ホワイトリスト方式。まずすべてを無視して、入れてよいものだけを名指しする。
+# 本、訳文、DB、書き出したファイル、自分のマシンの設定は、ここに書かないかぎり入らない。
+# 新しい種類のファイルを入れたいときは、この下に 1 行足す。
+/*
+
+# ルートに置くファイル
+!/.gitignore
+!/.markdownlint.json
+!/.sqlfluff
+!/README.md
+!/pyproject.toml
+!/uv.lock
+!/providers.example.yaml
+
+# コード: Python、SQL、プロンプト (Markdown) だけ
+!/src/
+/src/**
+!/src/**/
+!/src/**/*.py
+!/src/**/*.sql
+!/src/**/*.md
+
+# テスト: Python だけ
+!/tests/
+/tests/**
+!/tests/**/
+!/tests/**/*.py
+
+# 用語集のひな形: YAML だけ。
+# 自分の用語集 (glossary/) は入れない。訳語と、訳している本の名前が入っているため。
+!/glossary.example/
+/glossary.example/**
+!/glossary.example/**/
+!/glossary.example/**/*.yaml

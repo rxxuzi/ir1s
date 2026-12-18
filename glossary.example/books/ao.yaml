@@ -1,0 +1,7 @@
+# 本の層の例。重ねる層 (広い層から順) と、その本だけの語を書く。
+# 外部の API に送りたくない本は、providers: [local] と書く。
+layers: [global, authors/deleuze_guattari]
+terms:
+  - src: socius
+    tgt: 社会体
+    status: locked

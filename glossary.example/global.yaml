@@ -1,0 +1,16 @@
+# 全体で共通の訳語。locked にした語だけがプロンプトに入り、qa で使用を確かめる。
+# candidate は「まだ決めていない案」で、どこにも使われない。
+terms:
+  - src: transcendental
+    tgt: 超越論的
+    status: locked
+    note: transcendent（超越的）と区別する
+  - src: thing-in-itself
+    tgt: 物自体
+    status: locked
+    variants: [thing in itself, things-in-themselves, things in themselves]
+  - src: noumenon
+    tgt: ヌーメノン
+    status: candidate
+    note: 「可想体」「叡智体」とどちらにするか未定
+    variants: [noumena]

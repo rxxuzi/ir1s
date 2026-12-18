@@ -1,0 +1,57 @@
+# 著者の層の例 (ドゥルーズ＝ガタリ)。原書 (仏) と英訳のどちらから訳しても同じ項目が
+# 使えるように、terms に両方の形を書いている。訳語は例で、決めるのは使う人。
+#
+#   avoid        使わない訳語。プロンプトに「とは訳さない」と出し、qa でも確かめる
+#   distinguish  訳語を分ける相手 (id)
+#   case         true なら大文字小文字を区別して探す
+#   gloss        first なら、書き出すときに章の初出へ原語を添える
+#   gloss_lang   添える原語の言語。省くと、訳している本の言語
+#   alternatives 検討したほかの訳語。記録のためだけで、どこにも使わない
+terms:
+  - id: desiring_machine
+    ja: 欲望機械
+    status: locked
+    terms:
+      fr: [machine désirante, machines désirantes]
+      en: [desiring-machine, desiring machine]
+    alternatives: [欲望する機械]
+    gloss: first
+    gloss_lang: fr
+  - id: body_without_organs
+    ja: 器官なき身体
+    status: locked
+    terms:
+      fr: [corps sans organes]
+      en: [body without organs]
+    gloss: first
+    gloss_lang: fr
+  - id: deterritorialization
+    ja: 脱領土化
+    status: locked
+    terms:
+      fr: [déterritorialisation]
+      en: [deterritorialization, deterritorializing, deterritorialize]
+    avoid: [脱土地化]
+  - id: machinic
+    ja: 機械状
+    status: locked
+    terms:
+      fr: [machinique]
+      en: [machinic]
+    distinguish: [mechanism]
+    note: 「機械状の〜」の形で使う
+  - id: mechanism
+    ja: 機械論
+    status: candidate
+    terms:
+      fr: [mécanisme]
+      en: [mechanism]
+    note: 学説なら「機械論」、装置なら「機構」。文脈で分かれる語は locked にしない
+  - id: oedipus
+    ja: オイディプス
+    status: locked
+    terms:
+      fr: [Œdipe, Oedipe]
+      en: [Oedipus, Oedipal]
+    case: true
+    avoid: [エディプス]
