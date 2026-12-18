@@ -2,6 +2,8 @@
 
 流れは submit → poll → results → cleanup。同期でしか呼べない API をつなぐときは、
 submit の中で呼び終えて、poll がすぐ ``ended`` を返すようにする。
+
+相手とのやりとりに失敗したときは、:class:`ProviderError` を投げる。
 """
 
 from __future__ import annotations
@@ -12,6 +14,14 @@ from typing import Protocol
 
 from ..models import TranslateRequest, TranslateResult
 from ..pricing import Rates
+
+
+class ProviderError(RuntimeError):
+    """プロバイダとのやりとりに失敗した。メッセージは、そのまま画面に出せる形にする。
+
+    鍵が違う、相手に届かない、相手がエラーを返した、といった場合。原文や応答の
+    中身は入れない。
+    """
 
 
 @dataclass(frozen=True)

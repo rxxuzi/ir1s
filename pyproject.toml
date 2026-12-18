@@ -1,6 +1,6 @@
 [project]
 name = "ir1s"
-version = "0.2.0"
+version = "0.2.1"
 description = "Batch-translate books you own into Japanese, paragraph by paragraph, for private reading."
 readme = "README.md"
 requires-python = ">=3.12"

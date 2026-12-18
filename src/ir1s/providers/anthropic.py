@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import anthropic
@@ -16,7 +17,32 @@ from anthropic.types.messages import MessageBatchIndividualResponse
 
 from .. import pricing
 from ..models import TranslateRequest, TranslateResult
-from .base import BatchStatus
+from .base import BatchStatus, ProviderError
+
+
+def _explain(exc: anthropic.APIError) -> ProviderError:
+    """SDK の例外を、画面に出せる短い説明にする。応答の本文は入れない。"""
+    if isinstance(exc, anthropic.AuthenticationError):
+        return ProviderError(
+            "anthropic rejected the API key (HTTP 401); nothing was sent. "
+            "Store a valid key with `ir1s key set anthropic` "
+            "(the keychain is used before ANTHROPIC_API_KEY)"
+        )
+    if isinstance(exc, anthropic.APIStatusError):
+        request = f", request {exc.request_id}" if exc.request_id else ""
+        return ProviderError(
+            f"anthropic returned HTTP {exc.status_code} ({type(exc).__name__}{request})"
+        )
+    return ProviderError(f"could not reach anthropic ({type(exc).__name__})")
+
+
+@contextmanager
+def _api() -> Iterator[None]:
+    """SDK の呼び出しを包み、失敗を :class:`ProviderError` に直す。"""
+    try:
+        yield
+    except anthropic.APIError as exc:
+        raise _explain(exc) from None
 
 
 def _params(request: TranslateRequest) -> dict[str, Any]:
@@ -74,11 +100,13 @@ class AnthropicProvider:
     def submit(self, requests: Sequence[TranslateRequest]) -> str:
         """Batch を作り、その ID (``msgbatch_...``) を返す。"""
         payload: Any = [{"custom_id": r.custom_id, "params": _params(r)} for r in requests]
-        return self._client.messages.batches.create(requests=payload).id
+        with _api():
+            return self._client.messages.batches.create(requests=payload).id
 
     def poll(self, handle: str) -> BatchStatus:
         """Batch の処理が終わったか、何件済んだかを確かめる。"""
-        batch = self._client.messages.batches.retrieve(handle)
+        with _api():
+            batch = self._client.messages.batches.retrieve(handle)
         counts = batch.request_counts
         done = counts.succeeded + counts.errored + counts.canceled + counts.expired
         return BatchStatus(batch.processing_status == "ended", done, done + counts.processing)
@@ -89,9 +117,11 @@ class AnthropicProvider:
         エラー・期限切れ・取り消しになったリクエストと、``max_tokens`` で
         途中で切れた応答は ``ok=False`` にする。
         """
-        for entry in self._client.messages.batches.results(handle):
-            yield _result(entry)
+        with _api():
+            for entry in self._client.messages.batches.results(handle):
+                yield _result(entry)
 
     def cleanup(self, handle: str) -> None:
         """Batch を相手側から削除する。"""
-        self._client.messages.batches.delete(handle)
+        with _api():
+            self._client.messages.batches.delete(handle)

@@ -14,6 +14,7 @@ from ir1s.ingest.pdf import ingest_pdf
 from ir1s.ingest.sandbox import IngestError, run_isolated
 from ir1s.models import TranslateRequest
 from ir1s.providers.anthropic import AnthropicProvider
+from ir1s.providers.base import ProviderError
 
 posix = pytest.mark.skipif(os.name != "posix", reason="資源の上限は POSIX だけ")
 
@@ -164,3 +165,26 @@ def test_anthropic_results_and_cleanup() -> None:
     assert not second.ok and second.error == "errored"
     provider.cleanup("msgbatch_1")
     assert seen[-1][:2] == ("DELETE", "/v1/messages/batches/msgbatch_1")
+
+
+def failing_provider(status: int) -> AnthropicProvider:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        error = {"type": "authentication_error", "message": "invalid x-api-key SECRET-DETAIL"}
+        return httpx2.Response(status, json={"type": "error", "error": error})
+
+    http = httpx2.Client(transport=httpx2.MockTransport(handler))
+    client = anthropic.Anthropic(api_key="sk-test", max_retries=0, http_client=http)
+    return AnthropicProvider("sk-test", client=client)
+
+
+def test_rejected_key_gives_a_short_error_instead_of_a_traceback() -> None:
+    with pytest.raises(
+        ProviderError, match=r"rejected the API key.*ir1s key set anthropic"
+    ) as info:
+        failing_provider(401).submit([REQUEST])
+    # 相手の応答の本文は、メッセージに入れない
+    assert "SECRET-DETAIL" not in str(info.value)
+    with pytest.raises(ProviderError, match="HTTP 500"):
+        failing_provider(500).poll("msgbatch_1")
+    with pytest.raises(ProviderError, match="HTTP 404"):
+        list(failing_provider(404).results("msgbatch_1"))

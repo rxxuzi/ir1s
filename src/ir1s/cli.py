@@ -49,6 +49,7 @@ from .ingest.sandbox import IngestError
 from .models import CleanPage, PageDump, Settings
 from .prompts import Window
 from .providers import NAMES, Provider, get_provider
+from .providers.base import ProviderError
 
 POLL_SECONDS = 30
 
@@ -378,9 +379,12 @@ def translate(ctx: Ctx, /, book: str, **options: Any) -> None:
             "nothing was sent"
         )
     provider = ctx.provider(opts.provider_name, settings)
-    runs = tr.submit(conn, provider, spec, jobs)
-    click.echo(f"  submitted as {len(runs)} batch(es)")
-    rp.collected(tr.collect(conn, provider, book), book)
+    try:
+        runs = tr.submit(conn, provider, spec, jobs)
+        click.echo(f"  submitted as {len(runs)} batch(es)")
+        rp.collected(tr.collect(conn, provider, book), book)
+    except ProviderError as exc:
+        raise click.ClickException(str(exc)) from None
 
 
 @main.command()
@@ -393,7 +397,10 @@ def collect(ctx: Ctx, book: str, provider_name: str, wait: bool) -> None:
     provider = ctx.provider(provider_name, ctx.settings())
     conn = ctx.conn()
     while True:
-        result = tr.collect(conn, provider, book)
+        try:
+            result = tr.collect(conn, provider, book)
+        except ProviderError as exc:
+            raise click.ClickException(str(exc)) from None
         rp.collected(result, book)
         if not (wait and result.waiting_runs):
             return
