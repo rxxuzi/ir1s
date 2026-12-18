@@ -13,6 +13,7 @@ import click
 from . import pricing
 from . import translate as tr
 from .glossary import Glossary
+from .ingest.pdf import Ingested
 from .models import Settings
 from .providers import rates
 
@@ -50,6 +51,12 @@ where
   and t.status in ('done', 'flagged')
   and (t.prompt_ver != ? or t.glossary_ver != ?)
 """
+
+
+def ingested(book: str, got: Ingested) -> None:
+    """取り込んだページの数を知らせる。見開きを分けたときは、そのことも知らせる。"""
+    where = f" from {got.spreads} two-page spreads" if got.spreads else ""
+    click.echo(f"{book}: extracted {got.pages} pages{where} (sha256 {got.sha256[:12]}…)")
 
 
 def glossary_note(glossary: Glossary, book: str) -> None:

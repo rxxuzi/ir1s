@@ -15,6 +15,8 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from typing import NamedTuple
 
 from .models import CleanPage, Line, PageDump, Row
 
@@ -27,10 +29,18 @@ HEAD_SMALLER_BY = 0.5  # 柱は本文よりこれだけ (pt) 小さい
 HEAD_MIN_PAGES = 2  # このページ数以上で柱だった文字列は、文字サイズに関係なく柱と見なす
 MAX_HEAD_WORDS = 8  # 柱と見なす行の語数の上限 (ページ番号を除く)
 HEAD_MIN_CHARS = 4  # 短すぎる文字列は、偶然の一致を避けるため対象にしない
+LOOSE_MIN_PAGES = 3  # 読み違いを許して比べるときは、このページ数以上に出てくるものだけ
+NOISE_MAX_CHARS = 5  # 読み違えたページ番号と見なす、両端の語の長さの上限
+EDGE_MIN_PAGES = 8  # 余白の外にある最後の行を柱と見なすのに必要なページ数
+EDGE_MIN_CHARS = 10  # そのときの、文字列の長さの下限
+HEAD_SIMILARITY = 0.85  # 読み違えた柱と見なす、知っている柱との似かた (0 から 1)
+HEAD_FUZZY_MIN_CHARS = 8  # 似かたで比べるのは、これ以上の長さの文字列だけ
 
 BREAK_MIN = 5  # 語を切った跡がこの数以上確かめられたら、行末で語を切る組版と見なす
 BREAK_RATIO = 2  # かつ、確かめられた複合語のこの倍以上あること
 
+# ページ番号と、OCR によるその読み違い (縦線を読んだ I、1 を読んだ l、0 を読んだ O)
+_FOLIO_NOISE = re.compile(r"[\dIlO|!/:.,;'~#*-]+")
 _ARABIC = re.compile(r"^\d+$")
 # "civil" のような、ローマ数字の文字だけでできた単語を数字と見なさないための厳密な形
 _ROMAN = re.compile(r"^(?=[ivxlc])c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})$")
@@ -141,10 +151,101 @@ def _folio_line(text: str) -> bool:
     return bool(rest) and rest != text and len(rest.split()) <= MAX_HEAD_WORDS
 
 
-def _strip_known_heads(page: CleanPage, keys: set[str], body: float) -> CleanPage:
-    found = [
-        r for r in page.rows if _in_margin(page, r, body) and despace(strip_folio(r.text)) in keys
-    ]
+def _loose(text: str, lenient: bool = False) -> tuple[str, bool]:
+    """柱を、OCR の読み違いに強い形で比べるためのキー。
+
+    両端から、ページ番号とその読み違い (縦線を読んだ ``I``、111 を読んだ ``Ill!``、
+    ``92/``、``I273``) を外し、残りから文字だけを取り出す。
+
+    Args:
+        text: 行の文字列。
+        lenient: 両端の短い語 (``NOISE_MAX_CHARS`` 文字まで) のうち、小文字だけの語と、
+            数字や記号の混じった語も外す。ページ番号が ``is``、``9ft``、``t85`` の
+            ように読まれていても外せる。余白の行どうしを比べるときにだけ使う。
+
+    Returns:
+        (キー, 両端から何かを外したか)。長すぎる行は、キーが空になる。
+    """
+
+    def noise(token: str) -> bool:
+        if _FOLIO_NOISE.fullmatch(token):
+            return True
+        garbled = token.islower() or not token.isalpha()
+        return lenient and len(token) <= NOISE_MAX_CHARS and garbled
+
+    tokens = text.split()
+    kept = list(tokens)
+    while kept and noise(kept[0]):
+        kept.pop(0)
+    while kept and noise(kept[-1]):
+        kept.pop()
+    if len(kept) > MAX_HEAD_WORDS:
+        return "", False
+    return "".join(ch for ch in "".join(kept) if ch.isalpha()), len(kept) < len(tokens)
+
+
+def _alike(key: str, known: str) -> bool:
+    """読み違いを含むキーが、知っている柱と同じものか。"""
+    # ページ番号が ``Hill`` のように文字として読まれ、柱の前後にくっついた形
+    if known in key and len(key) - len(known) <= NOISE_MAX_CHARS:
+        return True
+    return SequenceMatcher(None, key, known).ratio() >= HEAD_SIMILARITY
+
+
+class _Heads(NamedTuple):
+    """何ページにも出てくる柱。3 通りのキーで持つ。
+
+    Attributes:
+        exact: 空白とページ番号を除いて一致させるキー。
+        loose: ページ番号の読み違いを許すキー (:func:`_loose`)。
+        lenient: 両端の短い語も外したキー。余白の行にだけ使う。
+    """
+
+    exact: set[str]
+    loose: set[str]
+    lenient: set[str]
+
+    def in_margin(self, text: str) -> bool:
+        """余白にあるその行が、柱か。"""
+        return (
+            despace(strip_folio(text)) in self.exact or self.with_folio(text) or self.similar(text)
+        )
+
+    def similar(self, text: str) -> bool:
+        """読み違えられた柱か。
+
+        柱そのものが読み違えられていること (``BARBARLANS``) もあるので、両端の短い語を
+        外した残りが、知っている柱と ``HEAD_SIMILARITY`` 以上似ていれば柱と見なす。
+        """
+        key, stripped = _loose(text, lenient=True)
+        if not stripped or len(key) < HEAD_FUZZY_MIN_CHARS:
+            return False
+        return any(_alike(key, known) for known in self.lenient)
+
+    def with_folio(self, text: str) -> bool:
+        """ページ番号 (またはその読み違い) のついた柱か。"""
+        key, stripped = _loose(text)
+        return stripped and key in self.loose
+
+
+def _is_head(page: CleanPage, row: Row, heads: _Heads, body: float) -> bool:
+    """その行を柱として外すか。
+
+    余白にある行は、柱の文字列と一致すれば外す。スキャンした本は、紙の位置がページ
+    ごとにずれて、下の柱が余白の帯から外れることがある。そこで、ページの最後の行は、
+    余白になくても、ページ番号のついた柱か、本文より小さい字の読み違えられた柱なら外す。
+    """
+    if _in_margin(page, row, body):
+        return heads.in_margin(row.text)
+    if row is not page.rows[-1]:
+        return False
+    if row.size < body - HEAD_SMALLER_BY and heads.similar(row.text):
+        return True
+    return row.size < body + HEADING_DELTA and heads.with_folio(row.text)
+
+
+def _strip_known_heads(page: CleanPage, heads: _Heads, body: float) -> CleanPage:
+    found = [r for r in page.rows if _is_head(page, r, heads, body)]
     if not found:
         return page
     rows = [r for r in page.rows if r not in found]
@@ -152,21 +253,44 @@ def _strip_known_heads(page: CleanPage, keys: set[str], body: float) -> CleanPag
     return page.model_copy(update={"head": head, "rows": rows})
 
 
-def _recurring(pages: Sequence[CleanPage], body: float) -> set[str]:
-    """2 ページ以上に出てくる柱の文字列 (比較用のキー)。
+def _last_row_key(page: CleanPage, body: float) -> list[str]:
+    """ページの最後の行が、余白の外にあるページ番号つきの小さな行なら、そのキー。"""
+    if not page.rows or _in_margin(page, page.rows[-1], body):
+        return []
+    row = page.rows[-1]
+    key, stripped = _loose(row.text)
+    return [key] if stripped and row.size < body + HEADING_DELTA else []
 
-    文字サイズで見つけた柱に加えて、上下の余白にあるページ番号つきの短い行も数える。
-    雑誌の論文は、柱をページの下に置くことがあるため。
+
+def _frequent(counts: Counter[str], pages_needed: int) -> set[str]:
+    return {k for k, n in counts.items() if n >= pages_needed and len(k) >= HEAD_MIN_CHARS}
+
+
+def _recurring(pages: Sequence[CleanPage], body: float) -> _Heads:
+    """何ページにも出てくる柱の文字列 (比較用のキー)。
+
+    文字サイズで見つけた柱に加えて、余白にあるページ番号つきの短い行も数える。
+    雑誌の論文は、柱をページの下に置くことがあるため。スキャンした本では、ページ
+    番号が ``Ill!`` や ``9ft`` のように読み違えられるので、それを許した形でも数える。
     """
-    counts = Counter(despace(p.head) for p in pages if p.head)
+    exact = Counter(despace(p.head) for p in pages if p.head)
+    loose = Counter(_loose(p.head)[0] for p in pages if p.head)
+    lenient = Counter(_loose(p.head, lenient=True)[0] for p in pages if p.head)
+    last: Counter[str] = Counter()
     for page in pages:
-        margins = {
-            despace(strip_folio(r.text))
-            for r in page.rows
-            if _in_margin(page, r, body) and _folio_line(r.text)
-        }
-        counts.update(margins)
-    return {key for key, n in counts.items() if n >= HEAD_MIN_PAGES and len(key) >= HEAD_MIN_CHARS}
+        margin = [r.text for r in page.rows if _in_margin(page, r, body)]
+        exact.update({despace(strip_folio(t)) for t in margin if _folio_line(t)})
+        loose.update({key for key, cut in map(_loose, margin) if cut})
+        lenient.update({key for key, cut in (_loose(t, lenient=True) for t in margin) if cut})
+        last.update(_last_row_key(page, body))
+    # 余白の帯から外れた下の柱。脚注の「4 Ibid., 64.」と区別するため、長い文字列が
+    # 多くのページに出てくるときだけ柱と見なす
+    edge = {k for k, n in last.items() if n >= EDGE_MIN_PAGES and len(k) >= EDGE_MIN_CHARS}
+    return _Heads(
+        _frequent(exact, HEAD_MIN_PAGES),
+        _frequent(loose, LOOSE_MIN_PAGES) | edge,
+        _frequent(lenient, LOOSE_MIN_PAGES),
+    )
 
 
 def clean_pages(pages: Sequence[PageDump]) -> tuple[list[CleanPage], float]:
@@ -178,8 +302,8 @@ def clean_pages(pages: Sequence[PageDump]) -> tuple[list[CleanPage], float]:
     """
     body = body_size(line for page in pages for line in page.lines)
     cleaned = [clean_page(p, body) for p in pages]
-    keys = _recurring(cleaned, body)
-    return [_strip_known_heads(p, keys, body) for p in cleaned], body
+    heads = _recurring(cleaned, body)
+    return [_strip_known_heads(p, heads, body) for p in cleaned], body
 
 
 _WORD = re.compile(r"[^\W\d_]+")

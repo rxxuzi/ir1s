@@ -189,3 +189,81 @@ def test_running_heads_in_the_bottom_margin_are_removed() -> None:
     # 章の見出しは、毎ページ同じでも柱として外さない
     assert [[r.text for r in p.rows] for p in pages] == [["Chapter 1", "Body text."]] * 4
     assert [p.head for p in pages] == ["JOURNAL NAME", "THE ARTICLE TITLE"] * 2
+
+
+def spread(number: int, shift: float = 0.0, foot: tuple[str, str] | None = None) -> PageDump:
+    """見開きでスキャンした PDF の 1 ページ。左右に 12 行ずつあり、shift だけ横にずれている。"""
+    lines = []
+    for n in range(12):
+        y = 520 - 14 * n
+        lines.append(_line(100 + shift, y, f"left {number} line {n} of the body", width=270))
+        lines.append(_line(430 + shift, y, f"right {number} line {n} of the body", width=270))
+    if foot:
+        lines.append(_line(100 + shift, 120, foot[0], size=5.5, width=90))
+        lines.append(_line(610 + shift, 120, foot[1], size=5.5, width=90))
+    return PageDump(page=number, width=800, height=620, lines=lines)
+
+
+def test_spreads_are_split_into_left_and_right_pages() -> None:
+    from ir1s.ingest import layout
+
+    dumps = [spread(1), spread(2, shift=25), spread(3, shift=-30)]
+    assert layout.is_spread(dumps)
+    pages, was_spread = layout.arrange(dumps)
+    assert was_spread and [p.page for p in pages] == [1, 2, 3, 4, 5, 6]
+    for left, right in zip(pages[::2], pages[1::2], strict=True):
+        assert all(f.text.startswith("left") for f in left.lines) and len(left.lines) == 12
+        assert all(f.text.startswith("right") for f in right.lines) and len(right.lines) == 12
+        # 右のページは、左端が 0 になるようにずらしてある
+        assert 0 <= min(f.x0 for f in right.lines) < 40
+    # のどはページごとに探す (2 ページ目は 25pt 右にずれている)
+    assert layout.gutter(dumps[1])[1] == pytest.approx(layout.gutter(dumps[0])[1] + 25)
+    # 分けなければ、同じ高さの左右の行が 1 行につながってしまう
+    merged = clean.merge_rows(dumps[0].lines)
+    assert merged[0].text == "left 1 line 0 of the body right 1 line 0 of the body"
+    assert clean.merge_rows(pages[0].lines)[0].text == "left 1 line 0 of the body"
+
+
+def test_layout_can_be_forced() -> None:
+    from ir1s.ingest import layout
+
+    portrait = [
+        PageDump(
+            page=n, width=400, height=620, lines=[_line(50, 500 - 14 * i, "x") for i in range(12)]
+        )
+        for n in (1, 2)
+    ]
+    assert layout.arrange(portrait) == (portrait, False)
+    assert layout.arrange([spread(1), spread(2)], "single")[1] is False
+    # 縦長のページでも、指定すれば左右に分ける (2 段組みを段ごとに読むのにも使える)
+    forced, was_spread = layout.arrange(portrait, "spread")
+    assert was_spread and len(forced) == 4
+
+
+def test_scan_margins_are_trimmed_so_that_foot_heads_are_found() -> None:
+    from ir1s.ingest import layout
+
+    def foot(n: int) -> tuple[str, str]:
+        # ページ番号は OCR でよく読み違えられる
+        left = [f"{n} I THE BOOK TITLE", "Ill! I THE BOOK TITLE", "9ft I THE BOOK TlTLE"][n % 3]
+        return left, f"THE CHAPTER TITLE I {n + 1}"
+
+    dumps = [spread(n, shift=5 * (n % 4), foot=foot(n)) for n in range(1, 13)]
+    pages, _ = layout.arrange(dumps)
+    # 紙のまわりの余白を除いたので、下の柱がページの下 8% に入る
+    assert all(min(f.y1 for f in p.lines) < p.height * clean.FOOT_ZONE for p in pages)
+    cleaned, _ = clean.clean_pages(pages)
+    assert all(
+        len(p.rows) == 12 and p.rows[-1].text.endswith("line 11 of the body") for p in cleaned
+    )
+    assert {p.head for p in cleaned[1::2]} == {"THE CHAPTER TITLE I"}
+
+
+def test_footnotes_at_the_bottom_are_not_taken_for_heads() -> None:
+    def dump(number: int) -> PageDump:
+        lines = [_line(54, 540 - 14 * i, f"Body line {i} of page {number}.") for i in range(20)]
+        lines.append(_line(54, 230, f"{number} Ibid., {40 + number}.", size=8.0, width=90))
+        return PageDump(page=number, width=396, height=612, lines=lines)
+
+    cleaned, _ = clean.clean_pages([dump(n) for n in range(1, 13)])
+    assert all(p.rows[-1].text.endswith(f"Ibid., {40 + p.page}.") for p in cleaned)

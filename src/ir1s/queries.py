@@ -1,4 +1,4 @@
-"""翻訳の工程 (:mod:`ir1s.translate`) が使う SQL。値はすべてプレースホルダで渡す。"""
+"""翻訳の工程 (:mod:`ir1s.translate`) と ``status`` が使う SQL。値はすべてプレースホルダで渡す。"""
 
 NEEDING = """
 select
@@ -96,4 +96,33 @@ FAIL_MISSING = """
 update translations
 set status = 'failed', error = 'missing'
 where run_id = ? and status = 'pending'
+"""
+STATUS = """
+with pending as (
+  select
+    s.chapter,
+    count(*) as n
+  from translations as t
+  inner join segments as s on t.segment_id = s.id
+  where s.book_id = :book and t.status = 'pending'
+  group by s.chapter
+)
+
+select
+  c.chapter,
+  c.title,
+  c.translate,
+  count(s.id) as segs,
+  coalesce(sum(length(s.src) - length(replace(s.src, ' ', '')) + 1), 0) as words,
+  coalesce(sum(t.status in ('done', 'accepted')), 0) as ok,
+  coalesce(sum(t.status = 'flagged'), 0) as flagged,
+  coalesce(p.n, 0) as pending
+from chapters as c
+left join segments as s
+  on c.book_id = s.book_id and c.chapter = s.chapter and s.kind != 'break'
+left join current_translations as t on s.id = t.segment_id
+left join pending as p on c.chapter = p.chapter
+where c.book_id = :book
+group by c.chapter
+order by c.ord
 """

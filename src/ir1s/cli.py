@@ -31,7 +31,7 @@ from typing import Any
 import click
 from pydantic import BaseModel
 
-from . import __version__, config, db
+from . import __version__, config, db, queries
 from . import clean as clean_mod
 from . import qa as qa_mod
 from . import report as rp
@@ -43,6 +43,7 @@ from .export.text import export_text
 from .export.xliff import export_xliff
 from .glossary import Glossary, GlossaryError
 from .ids import check_slug
+from .ingest.layout import LAYOUTS
 from .ingest.pdf import ingest_pdf
 from .ingest.sandbox import IngestError
 from .models import CleanPage, PageDump, Settings
@@ -59,35 +60,6 @@ on conflict (id) do update set
   author = excluded.author,
   lang = excluded.lang,
   source_sha256 = excluded.source_sha256
-"""
-STATUS = """
-with pending as (
-  select
-    s.chapter,
-    count(*) as n
-  from translations as t
-  inner join segments as s on t.segment_id = s.id
-  where s.book_id = :book and t.status = 'pending'
-  group by s.chapter
-)
-
-select
-  c.chapter,
-  c.title,
-  c.translate,
-  count(s.id) as segs,
-  coalesce(sum(length(s.src) - length(replace(s.src, ' ', '')) + 1), 0) as words,
-  coalesce(sum(t.status in ('done', 'accepted')), 0) as ok,
-  coalesce(sum(t.status = 'flagged'), 0) as flagged,
-  coalesce(p.n, 0) as pending
-from chapters as c
-left join segments as s
-  on c.book_id = s.book_id and c.chapter = s.chapter and s.kind != 'break'
-left join current_translations as t on s.id = t.segment_id
-left join pending as p on c.chapter = p.chapter
-where c.book_id = :book
-group by c.chapter
-order by c.ord
 """
 SHOW = """
 select
@@ -231,6 +203,13 @@ def main(ctx: click.Context, data_dir: Path, glossary_dir: Path, settings: Path)
 @click.option("--title", required=True, help="Title, used in prompts and the EPUB.")
 @click.option("--author", default="", help="Author.")
 @click.option("--lang", default="en", show_default=True, help="Source language.")
+@click.option(
+    "--layout",
+    type=click.Choice(LAYOUTS),
+    default="auto",
+    show_default=True,
+    help="Page layout: spread = scans with two book pages on each PDF page.",
+)
 @click.pass_obj
 def ingest(ctx: Ctx, /, source: Path, **meta: str) -> None:
     """Extract lines from a PDF, page by page, in a resource-limited subprocess."""
@@ -238,12 +217,12 @@ def ingest(ctx: Ctx, /, source: Path, **meta: str) -> None:
         raise click.ClickException("only PDF input is supported for now")
     book = meta["book"]
     try:
-        pages, sha = ingest_pdf(source, ctx.paths.pages(book))
+        got = ingest_pdf(source, ctx.paths.pages(book), layout=meta["layout"])
     except IngestError as exc:
         raise click.ClickException(str(exc)) from None
     with ctx.conn() as conn:
-        conn.execute(UPSERT_BOOK, {**meta, "sha": sha, "now": db.now()})
-    click.echo(f"{book}: extracted {pages} pages (sha256 {sha[:12]}…)")
+        conn.execute(UPSERT_BOOK, {**meta, "sha": got.sha256, "now": db.now()})
+    rp.ingested(book, got)
 
 
 @main.command()
@@ -279,7 +258,7 @@ def structure(ctx: Ctx, book: str) -> None:
 @click.pass_obj
 def status(ctx: Ctx, book: str) -> None:
     """Show progress per section."""
-    rows = ctx.conn().execute(STATUS, {"book": book}).fetchall()
+    rows = ctx.conn().execute(queries.STATUS, {"book": book}).fetchall()
     if not rows:
         raise click.ClickException(f"no segments: {book}")
     click.echo(
