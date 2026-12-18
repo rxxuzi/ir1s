@@ -188,3 +188,17 @@ def test_rejected_key_gives_a_short_error_instead_of_a_traceback() -> None:
         failing_provider(500).poll("msgbatch_1")
     with pytest.raises(ProviderError, match="HTTP 404"):
         list(failing_provider(404).results("msgbatch_1"))
+
+
+def test_cut_off_and_refused_answers_fail_but_keep_their_token_counts() -> None:
+    from anthropic.types.messages import MessageBatchIndividualResponse
+
+    from ir1s.providers.anthropic import _result
+
+    for reason in ("max_tokens", "refusal"):
+        entry = json.loads(json.dumps(SUCCEEDED))
+        entry["result"]["message"]["stop_reason"] = reason
+        result = _result(MessageBatchIndividualResponse.model_validate(entry))
+        # 失敗でも課金されるので、費用を計算できるようにトークン数は残す
+        assert (result.ok, result.error) == (False, reason)
+        assert (result.in_tokens, result.out_tokens) == (120, 40)

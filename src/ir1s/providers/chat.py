@@ -135,13 +135,14 @@ def parse_response(custom_id: str, data: Any) -> TranslateResult:
         usage = data.get("usage") or {}
     except (KeyError, IndexError, TypeError):
         return _fail(custom_id, "bad_response")
-    if choice.get("finish_reason") == "length":
-        return _fail(custom_id, "max_tokens")
+    # 出力の上限で切れた応答は失敗にする。失敗でも課金されるので、トークン数は記録する
+    cut = choice.get("finish_reason") == "length"
     cached = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
     cost = usage.get("cost")
     return TranslateResult(
         custom_id=custom_id,
-        ok=True,
+        ok=not cut,
+        error="max_tokens" if cut else "",
         text=text,
         in_tokens=max(0, int(usage.get("prompt_tokens") or 0) - cached),
         out_tokens=int(usage.get("completion_tokens") or 0),

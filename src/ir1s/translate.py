@@ -51,6 +51,12 @@ CONTEXT_KINDS = frozenset({"para", "quote", "verse", "note"})
 MAX_FAILED = 3  # 同じ原文でこの回数失敗した段落は、自動では投げ直さない
 OUTPUT_RATIO = 1.8  # 見積もり用: 訳文のトークン数 ÷ 原文のトークン数
 MAX_SRC_TOKENS = 4000  # これより長い段落は、訳文が出力の上限に収まらないので投げない
+# 出力の上限 (max_tokens)。原文の長さに比例させる。上限に届かなければ費用は変わらないので、
+# 余裕をもたせる。日本語の訳文は、英語の原文の 2〜3 倍のトークンになる
+OUT_PER_SRC = 6
+MIN_OUT_TOKENS = 1024
+MAX_OUT_TOKENS = 16000
+ERROR_HEAD_CHARS = 120  # 形の合わない応答の、記録しておく先頭の文字数
 
 
 @dataclass(frozen=True)
@@ -266,7 +272,7 @@ def _job(
         model=spec.model,
         system=system,
         user=user_prompt(seg["src"], seg["kind"], around, summary, render(terms) if terms else ""),
-        max_tokens=min(8192, max(512, src_tokens * 4)),
+        max_tokens=min(MAX_OUT_TOKENS, max(MIN_OUT_TOKENS, src_tokens * OUT_PER_SRC)),
         cache_system=spec.cache,
     )
     return Job(seg["id"], attempt, seg["src_hash"], src_tokens, request)
@@ -359,6 +365,16 @@ def submit(
     return run_ids
 
 
+def _format_error(text: str) -> str:
+    """``<translation>`` の形になっていない応答の、失敗の理由。
+
+    あとで原因が分かるように、応答の先頭を少しだけ残す (DB の中だけ。画面には
+    ``status`` で出る)。
+    """
+    head = " ".join(text.split())[:ERROR_HEAD_CHARS]
+    return f"format: {head}" if head else "format: empty response"
+
+
 def _store(
     conn: sqlite3.Connection, run_id: int, result: TranslateResult, cost: float
 ) -> bool | None:
@@ -371,7 +387,7 @@ def _store(
     params = {
         "tgt": tgt,
         "status": "done" if tgt else "failed",
-        "error": None if tgt else (result.error or "format"),
+        "error": None if tgt else (result.error or _format_error(result.text)),
         "in_tokens": result.in_tokens + result.cache_read_tokens + result.cache_write_tokens,
         "out_tokens": result.out_tokens,
         "cost": cost,

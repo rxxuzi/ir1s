@@ -129,6 +129,10 @@ to translate: 6 sections, 1830 paragraphs, 171200 words
 | `flag`    | qa で要確認になった数                        |
 | `wait`    | Batch の結果を待っている数                   |
 
+失敗した段落があれば、表の下に理由が出る (`max_tokens` は出力の上限で切れた、`refusal` は
+モデルが断った、`format: …` は `<translation>` の形になっていない応答で、その先頭を示す)。
+もう一度 `translate` を打てば、失敗した段落だけを投げ直す。
+
 ### テキストで見る: `export --format txt`
 
 ```sh

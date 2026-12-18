@@ -126,3 +126,20 @@ where c.book_id = :book
 group by c.chapter
 order by c.ord
 """
+FAILED = """
+select
+  t.segment_id,
+  t.attempt,
+  t.error
+from translations as t
+inner join segments as s on t.segment_id = s.id
+where
+  s.book_id = ?
+  and t.status = 'failed'
+  and t.src_hash = s.src_hash
+  and t.attempt = (
+    select max(x.attempt) from translations as x
+    where x.segment_id = t.segment_id
+  )
+order by t.segment_id
+"""

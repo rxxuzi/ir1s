@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 
 import click
 
-from . import pricing
+from . import pricing, queries
 from . import translate as tr
 from .glossary import Glossary
 from .ingest.pdf import Ingested
@@ -18,6 +18,7 @@ from .models import Settings
 from .providers import rates
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
+FAILURES_SHOWN = 10  # 失敗の理由を画面に出す段落の数の上限
 
 
 def model_for(provider: str, given: str | None, settings: Settings) -> str:
@@ -57,6 +58,21 @@ def ingested(book: str, got: Ingested) -> None:
     """取り込んだページの数を知らせる。見開きを分けたときは、そのことも知らせる。"""
     where = f" from {got.spreads} two-page spreads" if got.spreads else ""
     click.echo(f"{book}: extracted {got.pages} pages{where} (sha256 {got.sha256[:12]}…)")
+
+
+def failures(conn: sqlite3.Connection, book: str) -> None:
+    """いま失敗のままになっている段落と、その理由を知らせる。"""
+    rows = conn.execute(queries.FAILED, (book,)).fetchall()
+    if not rows:
+        return
+    click.echo(
+        f"failed: {len(rows)} paragraph(s); run translate again to retry "
+        f"(given up after {tr.MAX_FAILED} failures)"
+    )
+    for row in rows[:FAILURES_SHOWN]:
+        click.echo(f"  {row['segment_id']} (attempt {row['attempt']}): {row['error']}")
+    if len(rows) > FAILURES_SHOWN:
+        click.echo(f"  ... and {len(rows) - FAILURES_SHOWN} more")
 
 
 def glossary_note(glossary: Glossary, book: str) -> None:

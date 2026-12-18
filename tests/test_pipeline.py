@@ -564,3 +564,36 @@ def test_outdated_hint(
     assert "4 paragraph(s)" in capsys.readouterr().out
     redo = tr.needing(conn, tr.Scope("demo", MODEL, refresh=True, glossary_ver="new-glossary"))
     assert len(redo) == 4
+
+
+def test_failures_are_reported_with_their_reason(
+    conn: sqlite3.Connection,
+    book: str,
+    glossary_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from ir1s import report
+
+    def flaky(request: TranslateRequest) -> str:
+        if "transcendental" in request.user.split("<source")[1]:
+            return "I cannot translate this passage, but here is a summary of it instead."
+        return good(request)
+
+    run(conn, Glossary.load(glossary_dir, book), FakeProvider(flaky))
+    report.failures(conn, book)
+    out = capsys.readouterr().out
+    assert "failed: 1 paragraph(s); run translate again to retry" in out
+    assert "demo/ch01/0002 (attempt 1): format: I cannot translate this passage" in out
+    # 訳し直して通れば、もう出ない
+    run(conn, Glossary.load(glossary_dir, book), FakeProvider(good))
+    report.failures(conn, book)
+    assert capsys.readouterr().out == ""
+
+
+def test_long_paragraphs_get_room_to_finish(
+    conn: sqlite3.Connection, book: str, glossary_dir: Path
+) -> None:
+    spec = tr.Spec(book, MODEL, Glossary.load(glossary_dir, book))
+    limits = {j.request.max_tokens for j in tr.build_jobs(conn, spec, todo(conn))}
+    assert limits == {tr.MIN_OUT_TOKENS}
+    assert tr.MAX_OUT_TOKENS >= tr.MAX_SRC_TOKENS * 3

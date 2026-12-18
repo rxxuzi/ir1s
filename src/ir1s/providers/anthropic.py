@@ -19,6 +19,8 @@ from .. import pricing
 from ..models import TranslateRequest, TranslateResult
 from .base import BatchStatus, ProviderError
 
+COMPLETE = frozenset({"end_turn", "stop_sequence"})  # 最後まで書き終えた応答の stop_reason
+
 
 def _explain(exc: anthropic.APIError) -> ProviderError:
     """SDK の例外を、画面に出せる短い説明にする。応答の本文は入れない。"""
@@ -62,12 +64,14 @@ def _result(entry: MessageBatchIndividualResponse) -> TranslateResult:
     if result.type != "succeeded":
         return TranslateResult(custom_id=entry.custom_id, ok=False, error=result.type)
     message = result.message
-    if message.stop_reason == "max_tokens":
-        return TranslateResult(custom_id=entry.custom_id, ok=False, error="max_tokens")
     usage = message.usage
+    # 出力の上限で切れた応答 (max_tokens) や、モデルが断った応答 (refusal) は失敗にする。
+    # 失敗でも課金されるので、トークン数は記録する
+    complete = message.stop_reason in COMPLETE
     return TranslateResult(
         custom_id=entry.custom_id,
-        ok=True,
+        ok=complete,
+        error="" if complete else str(message.stop_reason),
         text="".join(block.text for block in message.content if block.type == "text"),
         in_tokens=usage.input_tokens,
         out_tokens=usage.output_tokens,

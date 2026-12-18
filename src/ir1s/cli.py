@@ -259,7 +259,8 @@ def structure(ctx: Ctx, book: str) -> None:
 @click.pass_obj
 def status(ctx: Ctx, book: str) -> None:
     """Show progress per section."""
-    rows = ctx.conn().execute(queries.STATUS, {"book": book}).fetchall()
+    conn = ctx.conn()
+    rows = conn.execute(queries.STATUS, {"book": book}).fetchall()
     if not rows:
         raise click.ClickException(f"no segments: {book}")
     click.echo(
@@ -274,6 +275,7 @@ def status(ctx: Ctx, book: str) -> None:
     on = [r for r in rows if r["translate"]]
     segs, words = sum(r["segs"] for r in on), sum(r["words"] for r in on)
     click.echo(f"to translate: {len(on)} sections, {segs} paragraphs, {words} words")
+    rp.failures(conn, book)
 
 
 @main.command()
@@ -403,6 +405,7 @@ def collect(ctx: Ctx, book: str, provider_name: str, wait: bool) -> None:
             raise click.ClickException(str(exc)) from None
         rp.collected(result, book)
         if not (wait and result.waiting_runs):
+            rp.failures(conn, book)
             return
         time.sleep(POLL_SECONDS)
 
