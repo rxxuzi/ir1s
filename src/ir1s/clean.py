@@ -36,19 +36,23 @@ EDGE_MIN_CHARS = 10  # そのときの、文字列の長さの下限
 HEAD_SIMILARITY = 0.85  # 読み違えた柱と見なす、知っている柱との似かた (0 から 1)
 HEAD_FUZZY_MIN_CHARS = 8  # 似かたで比べるのは、これ以上の長さの文字列だけ
 
+SOFT_AS_HARD_MIN = 5  # 行の途中の語の中にソフトハイフンがこの数以上あれば、ふつうのハイフンと見なす
 BREAK_MIN = 5  # 語を切った跡がこの数以上確かめられたら、行末で語を切る組版と見なす
 BREAK_RATIO = 2  # かつ、確かめられた複合語のこの倍以上あること
 
 # ページ番号と、OCR によるその読み違い (縦線を読んだ I、1 を読んだ l、0 を読んだ O)
 _FOLIO_NOISE = re.compile(r"[\dIlO|!/:.,;'~#*-]+")
+# PDF の文字の対応表が、ふつうの記号を別の文字に割り当てていることがある
+_PLAIN = str.maketrans({"\u2011": "-", "\ufd3e": "(", "\ufd3f": ")"})
+_INNER_SOFT = re.compile(rf"(?<=[^\W\d_]){SOFT_HYPHEN}(?=[^\W\d_])")
 _ARABIC = re.compile(r"^\d+$")
 # "civil" のような、ローマ数字の文字だけでできた単語を数字と見なさないための厳密な形
 _ROMAN = re.compile(r"^(?=[ivxlc])c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})$")
 
 
 def norm_ws(text: str) -> str:
-    """NFC に正規化し、連続する空白を 1 つにまとめる。"""
-    return " ".join(unicodedata.normalize("NFC", text).split())
+    """NFC に正規化し、紛らわしい記号をふつうの記号に直し、連続する空白を 1 つにまとめる。"""
+    return " ".join(unicodedata.normalize("NFC", text).translate(_PLAIN).split())
 
 
 def despace(text: str) -> str:
@@ -293,6 +297,33 @@ def _recurring(pages: Sequence[CleanPage], body: float) -> _Heads:
     )
 
 
+def harden_hyphens(pages: Sequence[PageDump]) -> Sequence[PageDump]:
+    """ふつうのハイフンがソフトハイフン (U+00AD) で入っている PDF を、ふつうのハイフンに直す。
+
+    ソフトハイフンは、本来は行末で語を切った跡で、つなぐときに消す。ところが、
+    ブラウザから印刷した PDF などは、``cracked-out`` のハイフンも、``--`` と打った
+    ダッシュも、すべてソフトハイフンで持っている。消すと ``crackedout`` になり、
+    論理式の ``-a`` (否定) も ``a`` になってしまう。
+
+    行の途中の、文字と文字のあいだにソフトハイフンが ``SOFT_AS_HARD_MIN`` 個以上
+    あれば、この本のソフトハイフンはふつうのハイフンだと見なして、すべて直す。
+    行末で語を切った跡だけなら、行の途中には出てこない。
+    """
+    inner = sum(len(_INNER_SOFT.findall(f.text)) for p in pages for f in p.lines)
+    if inner < SOFT_AS_HARD_MIN:
+        return pages
+    return [
+        p.model_copy(
+            update={
+                "lines": [
+                    f.model_copy(update={"text": f.text.replace(SOFT_HYPHEN, "-")}) for f in p.lines
+                ]
+            }
+        )
+        for p in pages
+    ]
+
+
 def clean_pages(pages: Sequence[PageDump]) -> tuple[list[CleanPage], float]:
     """全ページをクリーニングする。(ページの列, 本文の文字サイズ) を返す。
 
@@ -300,6 +331,7 @@ def clean_pages(pages: Sequence[PageDump]) -> tuple[list[CleanPage], float]:
     ことがある。そこで 2 回に分けて外す。まず文字サイズで柱を見つけ、次に、
     2 ページ以上で柱だった文字列と同じ余白の行を、大きさに関係なく柱として外す。
     """
+    pages = harden_hyphens(pages)
     body = body_size(line for page in pages for line in page.lines)
     cleaned = [clean_page(p, body) for p in pages]
     heads = _recurring(cleaned, body)
@@ -380,13 +412,25 @@ class Hyphens:
         return self.splits_words and not self.words[a] and not self.words[b]
 
 
+def _glued(line: str, following: str) -> bool:
+    """行末のハイフンのあとを、空白なしでつなぐか。
+
+    次の行が小文字で始まるならつなぐ。大文字で始まるときは、ハイフンの前が文字の
+    ときだけつなぐ (``Jean-`` + ``François``)。索引の ``369-`` のあとの大文字は、
+    次の項目の始まりなので、つながない。
+    """
+    if following[:1].islower():
+        return re.search(r"\w-$", line) is not None
+    return following[:1].isupper() and re.search(r"[^\W\d_]-$", line) is not None
+
+
 def join_lines(texts: Sequence[str], hyphens: Hyphens | None = None) -> str:
     """行をつないで段落にする。
 
     行末がソフトハイフンなら語をつなぎ直す (``pseudo-com`` + ``munication``)。
-    行末が語に続くハイフンなら、空白なしでつなぐ。ハイフンは、語を切った跡だと
-    見分けられたときだけ消し (``inhu-`` + ``manity``)、そうでなければ残す
-    (``flood-`` + ``gates``)。
+    行末が語に続くハイフンで、次の行が文字で始まるなら、空白なしでつなぐ。ハイフンは、
+    語を切った跡だと見分けられたときだけ消し (``inhu-`` + ``manity``)、そうでなければ
+    残す (``flood-`` + ``gates``、``Jean-`` + ``François``)。
 
     Args:
         texts: 段落の行。
@@ -398,7 +442,7 @@ def join_lines(texts: Sequence[str], hyphens: Hyphens | None = None) -> str:
             out = text
         elif out.endswith(SOFT_HYPHEN):
             out = out[:-1] + text
-        elif re.search(r"\w-$", out) and text[:1].islower():
+        elif _glued(out, text):
             pair = _halves(out, text) if hyphens else None
             out = (out[:-1] if pair and hyphens and hyphens.is_break(*pair) else out) + text
         else:

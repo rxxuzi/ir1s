@@ -115,6 +115,23 @@ def reuse(conn: sqlite3.Connection, segments: list[sqlite3.Row]) -> list[sqlite3
     return remaining
 
 
+def verbatim(
+    conn: sqlite3.Connection, scope: tr.Scope, segments: list[sqlite3.Row], dry_run: bool
+) -> list[sqlite3.Row]:
+    """数字や記号だけの段落を、訳さずに原文のまま入れ、その数を表示する。
+
+    ``--dry-run`` のときは何も書かず、見積もりから外すだけにする。
+    """
+    if dry_run:
+        remaining = [seg for seg in segments if tr.has_words(seg["src"])]
+    else:
+        remaining = tr.keep_verbatim(conn, scope, segments)
+    if len(remaining) != len(segments):
+        n = len(segments) - len(remaining)
+        click.echo(f"copied {n} paragraph(s) without words (numbers, symbols) as they are")
+    return remaining
+
+
 def drop_oversized(segments: list[sqlite3.Row]) -> list[sqlite3.Row]:
     """1 回で訳しきれない長さの段落を外し、その ID を表示する。"""
     too_long = [seg["id"] for seg in segments if not tr.fits(seg)]

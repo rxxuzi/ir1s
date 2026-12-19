@@ -40,6 +40,7 @@ from .outline import Section, Seg, back_matter, finish, section_from
 HEADING_DELTA = 1.0  # 本文よりこれだけ大きい行は見出し
 INDENT = 4.0  # これ以上の左端の差は字下げ
 GAP_FACTOR = 1.3  # ふつうの行間のこの倍を超えたら、段落の切れ目
+TIGHT_FACTOR = 1.3  # 中央揃えの行どうしは、行間が本文の字の大きさのこの倍以内なら続ける
 SINK_FACTOR = 2.6  # 題と本文のあいだがこの倍より空いていれば、セクションの始まり
 MAX_TITLE_ROWS = 4
 MAX_TITLE_CHARS = (
@@ -86,6 +87,7 @@ class _Line:
     short15: bool
     short40: bool
     page: int
+    centered: bool = False
 
 
 def _metrics(rows: Sequence[Row], body: float) -> _Metrics:
@@ -135,6 +137,35 @@ def _starts_new(
     return final and (
         line.text[:1].isupper() or line.text[:1].isdigit() or line.text[:1] in OPENERS
     )
+
+
+def _is_centered(row: Row, metrics: _Metrics) -> bool:
+    """中央揃えの行か。両端が版面の内側にあり、中心が版面の中心に近い。
+
+    段落の 1 行目の字下げは右端まで届くので、中央揃えとは見なさない。
+    """
+    inside = row.x0 > metrics.left + INDENT and row.x1 < metrics.right - INDENT
+    middle = (metrics.left + metrics.right) / 2
+    return inside and abs((row.x0 + row.x1) / 2 - middle) <= 3 * INDENT
+
+
+def _centered_break(para: Sequence[_Line], line: _Line, gap: float, body: float) -> bool | None:
+    """中央揃えの行がからむときの段落の切れ目。当てはまらなければ None。
+
+    献辞や扉は行ごとに左端が違うので、字下げの規則では 1 行ずつ切れてしまう。左端の
+    そろわない中央揃えの行どうしが本文の行間で並んでいれば、続ける。1 行だけの短い
+    中央揃えの行 (「PROLOGUE」のような題) と、その下の字下げで始まる段落はつなげない。
+    それ以外は、これまでの規則で決める。OCR の本では、引用やノンブルも中央揃えに
+    見えることがあるので、切るほうには使わない。
+    """
+    if not para:
+        return None
+    last = para[-1]
+    if line.centered and last.centered and abs(line.ind - last.ind) > INDENT:
+        return False if 0 < gap <= TIGHT_FACTOR * body else None
+    if len(para) == 1 and last.centered and last.short40 and line.ind > INDENT:
+        return True
+    return None
 
 
 def _starts_new_page(para: Sequence[_Line], line: _Line, final: bool) -> bool:
@@ -249,9 +280,13 @@ class _Book:
             short15=row.x1 < metrics.right - 15,
             short40=row.x1 < metrics.right - 40,
             page=page,
+            centered=_is_centered(row, metrics),
         )
         gap = prev.y1 - row.y1 if prev else 0.0
-        if _starts_new(self.para, prev is not None, gap, line, metrics.pitch):
+        brk = _centered_break(self.para, line, gap, self.body)
+        if brk is None:
+            brk = _starts_new(self.para, prev is not None, gap, line, metrics.pitch)
+        if brk:
             self.flush()
         self.para.append(line)
         return row

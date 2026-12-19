@@ -597,3 +597,18 @@ def test_long_paragraphs_get_room_to_finish(
     limits = {j.request.max_tokens for j in tr.build_jobs(conn, spec, todo(conn))}
     assert limits == {tr.MIN_OUT_TOKENS}
     assert tr.MAX_OUT_TOKENS >= tr.MAX_SRC_TOKENS * 3
+
+
+def test_paragraphs_without_words_are_copied_not_sent(conn: sqlite3.Connection, book: str) -> None:
+    segs = [
+        Seg("heading", "Fragments", 2, 2),
+        Seg("para", "12", 2, 2),
+        Seg("para", "A short paragraph of ordinary prose.", 2, 2),
+    ]
+    structure.store(conn, book, [Section("part1", "Fragments", True, segs)])
+    scope = tr.Scope("demo", MODEL, prompt_ver="t4+2:2", glossary_ver="g")
+    left = tr.keep_verbatim(conn, scope, todo(conn))
+    assert [s["src"] for s in left] == ["Fragments", "A short paragraph of ordinary prose."]
+    copied = current(conn, "demo/part1/0002")
+    assert (copied["tgt"], copied["status"]) == ("12", "done")
+    assert len(todo(conn)) == 2

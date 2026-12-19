@@ -48,9 +48,10 @@ from .queries import (
 )
 
 CONTEXT_KINDS = frozenset({"para", "quote", "verse", "note"})
+VERBATIM = "verbatim"  # 原文をそのまま写した訳の model 欄
 MAX_FAILED = 3  # 同じ原文でこの回数失敗した段落は、自動では投げ直さない
 OUTPUT_RATIO = 1.8  # 見積もり用: 訳文のトークン数 ÷ 原文のトークン数
-MAX_SRC_TOKENS = 4000  # これより長い段落は、訳文が出力の上限に収まらないので投げない
+MAX_SRC_TOKENS = 5000  # これより長い段落は、訳文が出力の上限に収まらないので投げない
 # 出力の上限 (max_tokens)。原文の長さに比例させる。上限に届かなければ費用は変わらないので、
 # 余裕をもたせる。日本語の訳文は、英語の原文の 2〜3 倍のトークンになる
 OUT_PER_SRC = 6
@@ -237,6 +238,43 @@ def reuse(conn: sqlite3.Connection, segments: Sequence[sqlite3.Row]) -> list[sql
                 remaining.append(seg)
             else:
                 _copy(conn, seg, hit)
+    return remaining
+
+
+def has_words(text: str) -> bool:
+    """訳すべき語を含むか。節の番号のように数字や記号だけの段落は訳さない。"""
+    return any(ch.isalpha() for ch in text)
+
+
+def keep_verbatim(
+    conn: sqlite3.Connection, scope: Scope, segments: Sequence[sqlite3.Row]
+) -> list[sqlite3.Row]:
+    """語を含まない段落は、原文をそのまま訳文として入れる。
+
+    番号つきの断章でできた本では、「63」だけの段落が数十できる。モデルに投げると、
+    前後の段落を文脈として毎回送るので、何も訳さないのに費用がかかる。
+
+    Returns:
+        訳す必要が残ったセグメント。
+    """
+    remaining = []
+    with conn:
+        for seg in segments:
+            if has_words(seg["src"]):
+                remaining.append(seg)
+                continue
+            row = (
+                seg["id"],
+                _next_attempt(conn, seg["id"]),
+                seg["src_hash"],
+                VERBATIM,
+                scope.prompt_ver,
+                scope.glossary_ver,
+                seg["src"],
+                "done",
+                now(),
+            )
+            conn.execute(INSERT_COPY, row)
     return remaining
 
 

@@ -214,3 +214,28 @@ def test_title_page_without_heads_is_skipped_in_a_book_with_heads() -> None:
         ("s01", False),
         ("an_essay", True),
     ]
+
+
+def test_centered_dedication_stays_together_and_title_stands_apart() -> None:
+    t = Typesetter()
+
+    def centered(text: str, half: float, gap: float = 12) -> None:
+        t.y -= gap
+        middle = (LEFT + RIGHT) / 2
+        t.rows.append(Row(x0=middle - half, x1=middle + half, y1=t.y, size=BODY, text=text))
+
+    t.line("Body text that opens the page " + FULL)
+    t.line("and ends here.", short=True)
+    centered("This volume is offered to an old friend of", 110, gap=20)
+    centered("many years, a reader of rare patience, who", 125)
+    centered("taught me how to read slowly.", 90)
+    centered("PROLOGUE", 30, gap=20)
+    t.line("This is the prologue, which begins with " + FULL, indent=10, gap=20)
+    t.line("an indent and goes on to its end.", short=True)
+    got = texts([page(1, t.rows)])
+    assert [text for _, text in got[1:]] == [
+        "This volume is offered to an old friend of many years, a reader of rare patience, who"
+        " taught me how to read slowly.",
+        "PROLOGUE",
+        "This is the prologue, which begins with " + FULL + " an indent and goes on to its end.",
+    ]

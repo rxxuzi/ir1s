@@ -199,6 +199,10 @@ ir1s translate ao --provider fake --chapter preface
 ir1s chapters ao --off appendix --on s36
 ```
 
+段落は、字下げ・行間・行の長さで分ける。献辞や扉のように中央揃えで組んだ行は、行ごとに
+左端が違うので、本文の行間で並んでいれば 1 つの段落にまとめる。1 行だけの中央揃えの題
+(`PROLOGUE` など) は、その下の段落とつなげない。
+
 ### 行末で切れた語
 
 雑誌の論文のように行末で語を切る組版では、`inhu-` と `manity` のように語が 2 行に
@@ -218,6 +222,14 @@ ir1s chapters ao --off appendix --on s36
 
 つなぎ方が変わると原文が変わるので、その段落は次の `translate` で訳し直しの対象になる。
 
+PDF によっては、ふつうのハイフンを「ソフトハイフン」(U+00AD) という別の文字で持っている。
+ブラウザから印刷した PDF に多い。ソフトハイフンは、本来は行末で語を切った跡で、つなぐ
+ときに消す文字なので、そのままだと `cracked-out` が `crackedout` になる。行の途中の語の
+中にソフトハイフンが 5 つ以上ある本は、ソフトハイフンをふつうのハイフンとして読む。
+
+行末のハイフンのあとが大文字で始まるときは、ハイフンを残して空白なしでつなぐ
+(`Jean-` + `François`、`anti-` + `Freudianism`)。
+
 ## 訳す
 
 ```sh
@@ -229,6 +241,10 @@ ao: 82 paragraphs / model claude-sonnet-5-5 / glossary 4f53cda18c2b (0 locked te
   input ~92,301 tokens (62,074 shared), output ~13,169 tokens
   estimated cost: $0.10 if the cache hits, $0.22 if it never does
 ```
+
+番号つきの断章でできた本の「63」のように、数字や記号だけの段落は投げず、原文をそのまま
+訳文にする (`copied 77 paragraph(s) without words` と出る)。前後の段落を文脈として毎回
+送るので、投げると何も訳さないのに費用がかかるため。
 
 `--dry-run` を外すと Batch に投げる。Batch はふつう数分〜1 時間で終わるが、最大で 24 時間
 かかる。`ir1s collect ao --wait` で待つと、30 秒おきに進み具合を表示する。

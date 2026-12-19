@@ -267,3 +267,34 @@ def test_footnotes_at_the_bottom_are_not_taken_for_heads() -> None:
 
     cleaned, _ = clean.clean_pages([dump(n) for n in range(1, 13)])
     assert all(p.rows[-1].text.endswith(f"Ibid., {40 + p.page}.") for p in cleaned)
+
+
+def test_soft_hyphens_used_as_real_hyphens_are_kept() -> None:
+    def dump(texts: list[str]) -> PageDump:
+        lines = [_line(54, 540 - 14 * i, t) for i, t in enumerate(texts)]
+        return PageDump(page=1, width=396, height=612, lines=lines)
+
+    shy = clean.SOFT_HYPHEN
+    browser = dump(
+        [
+            f"the cracked{shy}out remnants of a self{shy}consuming machine, Jean{shy}",
+            f"François screams {shy}{shy} the series q(a v {shy}a) of non{shy}linear",
+            f"time is out{shy}of{shy}joint and all{shy}too{shy}late.",
+        ]
+    )
+    pages, _ = clean.clean_pages([browser])
+    text = clean.fix_text(clean.join_lines([r.text for r in pages[0].rows]))
+    assert "cracked-out" in text and "Jean-François" in text
+    assert "screams -- the series q(a v -a)" in text
+    # OCR の本のように行末にしかなければ、語を切った跡としてつなぐ
+    ocr = dump([f"a pseudo-com{shy}", f"munication of the con{shy}", "trol"])
+    pages, _ = clean.clean_pages([ocr])
+    text = clean.fix_text(clean.join_lines([r.text for r in pages[0].rows]))
+    assert text == "a pseudo-communication of the control"
+
+
+def test_line_end_hyphen_before_a_capital() -> None:
+    assert clean.join_lines(["the anti-", "Freudian turn"]) == "the anti-Freudian turn"
+    # 索引のページ範囲のあとは、次の項目なのでつながない
+    assert clean.join_lines(["Bataille 84, 369-", "Derrida 12"]) == "Bataille 84, 369- Derrida 12"
+    assert clean.norm_ws("\ufd3esur\ufd3freal non\u2011linear") == "(sur)real non-linear"

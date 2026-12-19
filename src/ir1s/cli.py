@@ -362,7 +362,7 @@ def translate(ctx: Ctx, /, book: str, **options: Any) -> None:
     versions = (glossary.version, opts.context.version)
     scope = tr.Scope(book, model, opts.chapter, opts.limit, opts.retry, opts.refresh, *versions)
     rp.glossary_note(glossary, book)
-    segments = tr.needing(conn, scope)
+    segments = rp.verbatim(conn, scope, tr.needing(conn, scope), opts.dry_run)
     # 訳し直すときは、古い訳を使い回すと意味がない
     if not (opts.dry_run or opts.refresh):
         segments = rp.reuse(conn, segments)
